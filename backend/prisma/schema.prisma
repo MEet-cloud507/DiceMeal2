@@ -1,0 +1,216 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            Int        @id @default(autoincrement())
+  username      String     @unique
+  email         String     @unique
+  password      String
+  spiceLevel    Int        @default(2)
+  isVegetarian  Boolean    @default(false)
+  allergens     String?
+  favorites     Favorite[]
+  reviews       Review[]
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+}
+
+model Favorite {
+  id               Int      @id @default(autoincrement())
+  userId           Int
+  recipeId         String
+  recipeName       String
+  recipeCategory   String
+  recipeDifficulty Int
+  recipeImage      String?
+  cookStatus       String   @default("none")
+  favoritedAt      DateTime @default(now())
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, recipeId])
+}
+
+model Review {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  recipeId  String
+  rating    Int
+  comment   String?
+  parentId  Int?
+  images    String?
+  likes     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent    Review?  @relation("ReviewReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   Review[] @relation("ReviewReplies")
+
+  @@index([recipeId])
+  @@index([userId])
+  @@index([parentId])
+}
+
+model PairInvite {
+  inviteCode  String   @id
+  inviterId   Int
+  inviteeId   Int?
+  relationType String?
+  remark      String?
+  status      String   @default("pending")
+  respondedAt DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([inviteeId, status])
+  @@index([inviterId, status])
+}
+
+model PairRelation {
+  pairId              String   @id @default(cuid())
+  userAId             Int
+  userBId             Int
+  relationType        String
+  customRelationType  String?
+  /// userA 希望对方看到的称呼/备注（推荐菜等场景展示给 B）
+  displayNoteFromUserA String?
+  /// userB 希望对方看到的称呼/备注（展示给 A）
+  displayNoteFromUserB String?
+  intimacyExp         Int      @default(0)
+  intimacyLevel       Int      @default(1)
+  listenToMeCardCount Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([userAId])
+  @@unique([userBId])
+}
+
+model DishPreferenceBlacklist {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  dishId    String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, dishId])
+  @@index([dishId])
+}
+
+model DishSwipe {
+  id        Int      @id @default(autoincrement())
+  pairId    String
+  dishId    String
+  actorId   Int
+  action    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([pairId, dishId, actorId])
+  @@index([pairId, dishId])
+}
+
+model CookingSession {
+  sessionId      String   @id @default(cuid())
+  pairId         String
+  dishId         String
+  dishName       String?
+  status         String
+  startedAt      DateTime @default(now())
+  endedAt        DateTime?
+  currentStepNo  Int      @default(1)
+  lastRemindAtA  DateTime?
+  lastRemindAtB  DateTime?
+  remindVersion  Int      @default(0)
+  /// 分工：userA 选择 prep / cook / collab（awaiting_roles 阶段）
+  rolePickUserA  String?
+  /// 分工：userB 选择 prep / cook / collab
+  rolePickUserB  String?
+  /// 先确认一方后，等待对方确认的截止时间
+  partnerConfirmExpiresAt DateTime?
+  /// 发起「先确认」的用户 id
+  partnerConfirmInitiatorId Int?
+  /// 双人菜谱页收集栏 JSON：[{ dishId, dishName, userId, ts }]
+  pairRecipeCart String?
+  /// 邀请对方进入双人做菜：截止时间、发起方 id；超时后 cookInviteNoResponse=1
+  cookInviteExpiresAt   DateTime?
+  cookInviteInitiatorId Int?
+  cookInviteNoResponse  Int       @default(0)
+  /// 采购清单 JSON：[{ id, text, checked }]
+  pairShoppingList       String?
+  pairGrocerySkipped     Int       @default(0)
+  /// 1=已完成或跳过采购，可进入备菜大步骤
+  pairGroceryDone        Int       @default(0)
+  /// 1=备菜大步骤双确认后等待做菜方点「开始」
+  pairPrepCookHandoff    Int       @default(0)
+  /// 沉浸式备菜/做菜勾选 JSON：{"prep":{"checks":[bool],"manual":[str]},"cook":{"checks":[bool]}}
+  pairImmersiveSync      String?
+  pairInShowcase         Int       @default(0)
+  pairShowcaseIntimacyDone Int     @default(0)
+  pairShowcaseComment    String?
+  pairShowcasePhotoUrl   String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([pairId])
+}
+
+model SessionStepProgress {
+  id        Int      @id @default(autoincrement())
+  sessionId String
+  stepNo    Int
+  stepName  String
+  aDone     Boolean  @default(false)
+  bDone     Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+
+  @@unique([sessionId, stepNo])
+  @@index([sessionId])
+}
+
+model InteractionEvent {
+  id        Int      @id @default(autoincrement())
+  sessionId String
+  eventType String
+  actorId   Int
+  message   String?
+  meta      String?
+  ts        DateTime @default(now())
+
+  @@index([sessionId])
+  @@index([eventType])
+}
+
+model CookingRecord {
+  recordId   String   @id @default(cuid())
+  sessionId  String   @unique
+  summary    String
+  photoUrl   String?
+  dishId     String?
+  dishName   String?
+  createdAt  DateTime @default(now())
+}
+
+model AnalyticsEvent {
+  id        Int      @id @default(autoincrement())
+  eventType String
+  actorId   Int?
+  pairId    String?
+  sessionId String?
+  source    String   @default("server")
+  actorLocalDate String?
+  idempotencyKey String? @unique
+  meta      String?
+  ts        DateTime @default(now())
+
+  @@index([eventType])
+  @@index([pairId])
+  @@index([sessionId])
+  @@index([actorId, actorLocalDate])
+}
