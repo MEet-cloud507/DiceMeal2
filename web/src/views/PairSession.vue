@@ -293,7 +293,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { setPairNavUnlockOnce } from '../router'
 import { useAuthStore } from '../stores/auth'
@@ -314,6 +314,34 @@ const showcaseComment = ref('')
 const showcasePhotoUrl = ref('')
 const showcaseSavedOnce = ref(false)
 const nextDishLoading = ref(false)
+
+/** 已处理的会话事件 id，用于「这次听我的」里程碑弹窗只对新事件触发 */
+let maxPairSessionEventIdHandled = 0
+
+function initListenCardMilestoneWatermark() {
+  const evs = store.session?.events || []
+  maxPairSessionEventIdHandled = evs.reduce((m, e) => Math.max(m, Number(e.id) || 0), 0)
+}
+
+function drainPairListenCardMilestones() {
+  const evs = store.session?.events || []
+  if (!evs.length) return
+  const sorted = [...evs]
+    .filter((e) => (Number(e.id) || 0) > maxPairSessionEventIdHandled)
+    .sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0))
+  for (const e of sorted) {
+    if (e.eventType === 'pair_listen_to_me_milestone') {
+      ElNotification({
+        title: '恭喜',
+        message: '恭喜您获得「这次听我的卡」',
+        type: 'success',
+        duration: 7000,
+        position: 'bottom-right'
+      })
+    }
+    maxPairSessionEventIdHandled = Math.max(maxPairSessionEventIdHandled, Number(e.id) || 0)
+  }
+}
 
 /** 双人备菜/烹饪：本地勾选（与沉浸式单人模式一致），与服务器「双确认」并行 */
 const newPairPrepItem = ref('')
@@ -700,6 +728,10 @@ watch(
       pairPrepChecks.value = []
       pairCookStepChecks.value = []
     }
+    if (id && id !== prevId) {
+      maxPairSessionEventIdHandled = 0
+      initListenCardMilestoneWatermark()
+    }
     if (id === prevId && prevDish != null && dish != null && dish !== prevDish) {
       showcaseComment.value = ''
       showcasePhotoUrl.value = ''
@@ -707,6 +739,14 @@ watch(
     }
   },
   { immediate: true }
+)
+
+watch(
+  () => store.session?.events,
+  () => {
+    drainPairListenCardMilestones()
+  },
+  { deep: true }
 )
 
 watch(
@@ -1012,6 +1052,7 @@ onMounted(async () => {
   }
   syncLocalListFromSession()
   await seedGroceryFromRecipeIfEmpty()
+  initListenCardMilestoneWatermark()
   store.startSessionPolling(3000)
 })
 

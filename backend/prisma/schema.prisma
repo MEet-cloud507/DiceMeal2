@@ -86,6 +86,15 @@ model PairRelation {
   intimacyExp         Int      @default(0)
   intimacyLevel       Int      @default(1)
   listenToMeCardCount Int      @default(0)
+  /// 双人共同完成「一道菜」的次数（每次首次进入展示环节计 1）；用于每 10 道发放「这次听我的」卡
+  pairCoopDishCount   Int      @default(0)
+  /// 「不想自己做」双人外卖匹配：userA 多选 JSON 数组字符串
+  takeoutMatchPicksA      String?
+  takeoutMatchPicksB      String?
+  takeoutMatchConfirmedA  Int      @default(0)
+  takeoutMatchConfirmedB  Int      @default(0)
+  /// 双方均确认后写入 JSON：{ done, ok, matched, picksA, picksB }
+  takeoutMatchResultJson  String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 

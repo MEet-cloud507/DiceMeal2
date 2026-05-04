@@ -3,6 +3,7 @@ const router = express.Router();
 const prisma = require('../config/prisma');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { getJwtSecret } = require('../config/jwtSecret');
 const authMiddleware = require('../middleware/auth');
 const {
   parseAllergens,
@@ -70,7 +71,7 @@ router.post('/register', async (req, res) => {
     });
     
     // 生成token
-    const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, { expiresIn: '7d' });
+    const token = jwt.sign({ id: user.id }, getJwtSecret(), { expiresIn: '7d' });
     
     res.status(201).json({ 
       message: '注册成功', 
@@ -188,7 +189,7 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ message: '密码错误' });
     }
     
-    const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, { expiresIn: '7d' });
+    const token = jwt.sign({ id: user.id }, getJwtSecret(), { expiresIn: '7d' });
     
     res.json({ 
       token, 

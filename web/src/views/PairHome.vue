@@ -21,6 +21,7 @@ import { ElMessage } from 'element-plus'
 import { pairModeService } from '../services/pairMode'
 import { fetchPairCardGroups } from '../composables/usePairRelationCards'
 import RelationIntimacyCards from '../components/pair/RelationIntimacyCards.vue'
+import { isTakeoutHomeMode, postTeamPairEntryPath } from '../utils/pairFlowEntry'
 
 const router = useRouter()
 const groups = ref([])
@@ -41,7 +42,18 @@ function onCardClick(card) {
     })
     return
   }
-  router.push('/pair/space')
+  if (isTakeoutHomeMode()) {
+    router.push('/pair/takeout-match')
+    return
+  }
+  router.push({
+    path: '/pair/intimacy',
+    query: {
+      slot: card.slotId,
+      r: card.remark || '',
+      n: card.username || ''
+    }
+  })
 }
 
 async function invitePartner(card) {
@@ -67,7 +79,7 @@ async function checkSentInviteStatus() {
   if (status.status === 'accepted') {
     ElMessage.success('对方已接受邀请，进入双人流程')
     sentInviteCode.value = ''
-    router.push('/pair/select')
+    router.push(postTeamPairEntryPath())
   }
 }
 

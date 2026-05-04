@@ -30,6 +30,7 @@ import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { usePairCookStore } from '../stores/pairCook'
+import { postTeamPairEntryPath } from '../utils/pairFlowEntry'
 
 const router = useRouter()
 const route = useRoute()
@@ -56,7 +57,7 @@ async function bind() {
   try {
     await store.bind(form)
     ElMessage.success('绑定成功')
-    router.push('/pair/select')
+    router.push(postTeamPairEntryPath())
   } catch (error) {
     ElMessage.error(error?.response?.data?.error || '绑定失败')
   } finally {

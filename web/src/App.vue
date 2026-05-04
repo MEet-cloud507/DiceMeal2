@@ -58,6 +58,23 @@
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
+            <router-link
+              v-if="authStore.isAuthenticated"
+              to="/pair/wallet"
+              class="wallet-nav-btn"
+              aria-label="卡券背包"
+            >
+              <el-icon :size="20"><CreditCard /></el-icon>
+            </router-link>
+            <button
+              v-else
+              type="button"
+              class="wallet-nav-btn"
+              aria-label="卡券背包（登录后可用）"
+              @click="router.push({ path: '/login', query: { redirect: '/pair/wallet' } })"
+            >
+              <el-icon :size="20"><CreditCard /></el-icon>
+            </button>
             <button class="help-nav-btn" type="button" aria-label="使用说明" @click="openHelpDialog">?</button>
             <input
               ref="avatarInputRef"
@@ -87,7 +104,7 @@
           <h3>项目介绍</h3>
           <p>
             DiceMeal 是一个面向日常做饭场景的智能菜谱应用，主要解决“吃什么”和“怎么做”的问题，
-            提供随机推荐、菜谱检索、收藏与历史、沉浸式做菜流程、个性化偏好、评论互动等功能。
+            提供随机推荐、菜谱检索、收藏与历史、沉浸式做菜流程、双人协作（含「自己做」与「不想自己做」外卖匹配）、个性化偏好、评论互动等功能。
             它把零散的做饭信息变成清晰的流程，帮助用户更快做出选择、降低做饭门槛，
             并通过偏好与反馈逐步形成更贴合个人习惯的饮食助手。
           </p>
@@ -106,6 +123,8 @@
             <li>用户菜单 登录：进入登录页。</li>
             <li>用户菜单 偏好设置：进入个性化设置。</li>
             <li>用户菜单 退出登录：退出当前账号。</li>
+            <li>顶部卡券图标：进入「这次听我的」等卡券背包（登录后可用）。</li>
+            <li>处于「不想自己做」且已锁定在双人流程时，顶部「菜谱 / 技巧 / 收藏」会暂时不可用，可用「退出双人模式」结束流程。</li>
           </ul>
 
           <h4>首页</h4>
@@ -122,12 +141,18 @@
             <li>关系卡片：按情侣/家人/闺蜜/朋友同学分组展示，点击卡片可打开侧边操作栏。</li>
             <li>访问亲密空间：从卡片侧边栏直接跳转对应关系空间。</li>
             <li>邀请对方：从卡片侧边栏发送邀请；对方可在弹窗中接受或拒绝。</li>
-            <li>双人分工（P3）：进入后自动创建会话，双方选择备菜/做菜/合作并同步显示；一方先确认后，另一方须在 60 秒内确认，否则退出双人流程回到首页。</li>
-            <li>双人选菜：分工确认后进入双人专属菜谱页，可用「+」加入收集栏，点头像栏推荐给队友（备注在绑定/亲密空间配置，对方右下角弹窗）；选好后进入双人做菜。</li>
+            <li>
+              <strong>「自己做」做饭路径：</strong>绑定并接受邀请后，若首页为「自己做」，将进入<strong>双人分工（P3）</strong>：自动创建会话，双方选择备菜/做菜/合作并同步显示；一方先确认后，另一方须在
+              60 秒内确认，否则退出双人流程回到首页。
+            </li>
+            <li>
+              <strong>「不想自己做」外卖路径：</strong>绑定并接受邀请后，会进入<strong>双人外卖 · 想吃什么</strong>：双方在同一批菜名中各自多选并「确认我的选择」；都确认后，页面展示<strong>双方都选中的菜名</strong>；若无重合则显示匹配失败，并分别列出双方本轮已选菜名。出结果后本轮即结束，请用顶部<strong>返回双人首页</strong>离开（<strong>不会</strong>再进入分工选角页）。若在出结果前需要整轮重来，可在至少一方已确认时点击<strong>清空本轮（双方重选）</strong>。
+            </li>
+            <li>双人选菜（仅「自己做」路径）：分工确认后进入双人专属菜谱页，可用「+」加入收集栏，点头像栏推荐给队友（备注在绑定/亲密空间配置，对方右下角弹窗）；选好后进入双人做菜。</li>
             <li>双人做菜（P4）：步骤双确认流程。</li>
             <li>我已完成当前步骤：步骤双确认后才会推进到下一步。</li>
             <li>等等我：发送同步提醒（带节流限制，短时间不可重复发送）。</li>
-            <li>完成会话：完成结算，生成记录卡并增加亲密度经验与“这次听我的”卡。</li>
+            <li>完成会话：完成结算并生成记录卡；亲密度经验在首次进入展示阶段结算。「这次听我的」卡：有亲密关系的双方每共同完成 10 道菜（每次首次进入展示环节计 1 道），双方各得 1 张，达标时会有恭喜弹窗。</li>
             <li>关系空间：查看最近双人记录、成长进度与卡片库存。</li>
           </ul>
 
@@ -229,12 +254,13 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
-import { Food, UserFilled } from '@element-plus/icons-vue'
+import { Food, UserFilled, CreditCard } from '@element-plus/icons-vue'
 import { useRecipesStore } from './stores/recipes'
 import { useUserStore } from './stores/user'
 import { useAuthStore } from './stores/auth'
 import { usePairCookStore } from './stores/pairCook'
 import { pairModeService } from './services/pairMode'
+import { postTeamPairEntryPath } from './utils/pairFlowEntry'
 import { setPairNavUnlockOnce } from './router'
 
 const recipesStore = useRecipesStore()
@@ -692,7 +718,7 @@ async function respondPairInvite(action) {
     incomingPairInvite.value = null
     if (action === 'accept') {
       ElMessage.success('已接受邀请，进入双人流程')
-      router.push('/pair/select')
+      router.push(postTeamPairEntryPath())
     } else {
       ElMessage.info('已拒绝邀请')
     }
@@ -850,28 +876,41 @@ async function respondPairInvite(action) {
   display: none;
 }
 
-.help-nav-btn {
+.help-nav-btn,
+.wallet-nav-btn {
   width: 38px;
   height: 38px;
   border-radius: 999px;
   border: 1px solid #e4e7ed;
   background: #ffffff;
   color: #9aa1ab;
-  font-size: 24px;
-  line-height: 1;
-  font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  flex-shrink: 0;
+  text-decoration: none;
 }
 
+.help-nav-btn {
+  font-size: 24px;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.wallet-nav-btn:hover,
 .help-nav-btn:hover {
   color: #8f96a0;
   border-color: #dcdfe6;
   background: #ffffff;
+}
+
+.wallet-nav-btn.router-link-active {
+  color: #409eff;
+  border-color: #c6e2ff;
+  background: #ecf5ff;
 }
 
 .nav .el-button {

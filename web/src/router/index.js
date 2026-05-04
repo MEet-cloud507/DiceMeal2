@@ -13,6 +13,9 @@ import PairSelect from '../views/PairSelect.vue'
 import PairSession from '../views/PairSession.vue'
 import PairFinish from '../views/PairFinish.vue'
 import PairSpace from '../views/PairSpace.vue'
+import PairIntimacyMoments from '../views/PairIntimacyMoments.vue'
+import CardCouponWallet from '../views/CardCouponWallet.vue'
+import PairTakeoutMatch from '../views/PairTakeoutMatch.vue'
 import Login from '../components/Auth/Login.vue'
 import Register from '../components/Auth/Register.vue'
 
@@ -109,6 +112,21 @@ const routes = [
     path: '/pair/space',
     name: 'PairSpace',
     component: PairSpace
+  },
+  {
+    path: '/pair/intimacy',
+    name: 'PairIntimacyMoments',
+    component: PairIntimacyMoments
+  },
+  {
+    path: '/pair/wallet',
+    name: 'CardCouponWallet',
+    component: CardCouponWallet
+  },
+  {
+    path: '/pair/takeout-match',
+    name: 'PairTakeoutMatch',
+    component: PairTakeoutMatch
   }
 ]
 
@@ -136,7 +154,10 @@ router.beforeEach((to, from) => {
   const toLocked = to.matched.some((r) => r.meta.pairFlowLocked)
   if (fromLocked && !toLocked) {
     const fromFinish = from.matched.some((r) => r.name === 'PairFinish')
-    if (fromFinish && to.name === 'PairSpace') {
+    if (fromFinish && (to.name === 'PairSpace' || to.name === 'PairIntimacyMoments')) {
+      return true
+    }
+    if (to.name === 'CardCouponWallet' || to.name === 'PairTakeoutMatch') {
       return true
     }
     return false

@@ -1,6 +1,7 @@
 const express = require('express');
 const authMiddleware = require('../middleware/auth');
 const prisma = require('../config/prisma');
+const TAKEOUT_PAIR_DISH_NAMES = require('../constants/takeoutPairDishNames');
 
 const router = express.Router();
 
@@ -15,12 +16,91 @@ const DISH_POOL = [
   { id: 'dish-5', name: '土豆炖牛腩' },
   { id: 'dish-6', name: '紫菜蛋花汤' }
 ];
+
+/** Fisher–Yates 洗牌副本；避免 `sort(() => 0.5 - Math.random())` 的有偏分布 */
+function shuffleCopy(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = a[i];
+    a[i] = a[j];
+    a[j] = t;
+  }
+  return a;
+}
+
 const RELATION_CARD_LAYOUT = [
   { relationType: '情侣', slots: 1 },
   { relationType: '家人', slots: 3 },
   { relationType: '闺蜜', slots: 3 },
   { relationType: '朋友/同学', slots: 5 }
 ];
+
+const TAKEOUT_NAME_SET = new Set(TAKEOUT_PAIR_DISH_NAMES);
+
+function parseJsonStringArray(raw) {
+  try {
+    const v = JSON.parse(String(raw || '[]'));
+    return Array.isArray(v) ? v.map((x) => String(x)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function validateTakeoutPicksInput(picks) {
+  const arr = Array.isArray(picks) ? picks : [];
+  const names = [...new Set(arr.map((x) => String(x || '').trim()).filter(Boolean))];
+  if (!names.length) return { error: '请至少选择一个菜名' };
+  for (const n of names) {
+    if (!TAKEOUT_NAME_SET.has(n)) {
+      return { error: `所选菜名不在「不想自己做」清单内：${n}` };
+    }
+  }
+  return { names };
+}
+
+function parseRelationSlotId(slotId) {
+  const s = String(slotId || '').trim();
+  const m = s.match(/^(.*)-(\d+)$/);
+  if (!m) return null;
+  const idx = Number(m[2]);
+  if (!Number.isFinite(idx) || idx < 1) return null;
+  return { relationType: m[1], slotIndex: idx };
+}
+
+async function buildShowcaseMomentsForPair(pairId) {
+  const finishedSessions = await prisma.cookingSession.findMany({
+    where: { pairId, status: 'finished' },
+    orderBy: { endedAt: 'desc' },
+    take: 80,
+    select: {
+      sessionId: true,
+      dishName: true,
+      endedAt: true,
+      updatedAt: true,
+      pairInShowcase: true,
+      pairShowcaseComment: true,
+      pairShowcasePhotoUrl: true
+    }
+  });
+  return finishedSessions
+    .filter((s) => {
+      const c = String(s.pairShowcaseComment || '').trim();
+      const p = String(s.pairShowcasePhotoUrl || '').trim();
+      return Number(s.pairInShowcase) === 1 || c.length > 0 || p.length > 0;
+    })
+    .map((s) => {
+      const c = String(s.pairShowcaseComment || '').trim();
+      const p = String(s.pairShowcasePhotoUrl || '').trim();
+      return {
+        sessionId: s.sessionId,
+        dishName: s.dishName || '未命名菜品',
+        at: s.endedAt || s.updatedAt,
+        comment: c || null,
+        photoUrl: p || null
+      };
+    });
+}
 
 /** 分工：prep=备菜 cook=做菜 collab=合作（双方可同时 collab） */
 const SESSION_ROLES = ['prep', 'cook', 'collab'];
@@ -587,7 +667,7 @@ router.patch('/pair/partner-display-note', authMiddleware, async (req, res) => {
 });
 
 router.get('/dishes/recommend', authMiddleware, (req, res) => {
-  const dishes = [...DISH_POOL].sort(() => 0.5 - Math.random()).slice(0, 3);
+  const dishes = shuffleCopy(DISH_POOL).slice(0, 3);
   return res.json({ dishes, mode: 'random' });
 });
 
@@ -1695,23 +1775,50 @@ router.post('/sessions/:id/showcase-enter', authMiddleware, async (req, res) => 
 
     const intimacyDone = Number(session.pairShowcaseIntimacyDone) === 1;
     if (!intimacyDone) {
-      await prisma.$transaction([
-        prisma.pairRelation.update({
+      await prisma.$transaction(async (tx) => {
+        const pRow = await tx.pairRelation.findUnique({ where: { pairId: pair.pairId } });
+        const prevCoop = Math.max(0, Number(pRow?.pairCoopDishCount) || 0);
+        const coopTotalAfter = prevCoop + 1;
+        const listenMilestone = coopTotalAfter > 0 && coopTotalAfter % 10 === 0;
+        await tx.pairRelation.update({
           where: { pairId: pair.pairId },
           data: {
             intimacyExp: { increment: 10 },
-            listenToMeCardCount: { increment: 1 }
+            pairCoopDishCount: coopTotalAfter,
+            ...(listenMilestone ? { listenToMeCardCount: { increment: 2 } } : {})
           }
-        }),
-        prisma.interactionEvent.create({
+        });
+        await tx.interactionEvent.create({
           data: {
             sessionId: session.sessionId,
             eventType: 'pair_showcase_entered',
             actorId: uid,
-            meta: JSON.stringify({ gainedIntimacy: 10 })
+            meta: JSON.stringify({
+              gainedIntimacy: 10,
+              pairCoopDishCount: coopTotalAfter,
+              listenToMeMilestone: listenMilestone
+            })
           }
-        })
-      ]);
+        });
+        if (listenMilestone) {
+          await tx.interactionEvent.create({
+            data: {
+              sessionId: session.sessionId,
+              eventType: 'pair_listen_to_me_milestone',
+              actorId: uid,
+              meta: JSON.stringify({
+                pairCoopDishCount: coopTotalAfter,
+                cardsAdded: 2
+              })
+            }
+          });
+          trackAnalyticsSafe('pair_listen_to_me_milestone', req.user.id, {
+            pairId: pair.pairId,
+            sessionId: session.sessionId,
+            meta: { pairCoopDishCount: coopTotalAfter, cardsAdded: 2 }
+          });
+        }
+      });
       await prisma.$executeRawUnsafe(
         `UPDATE "CookingSession" SET "pairShowcaseIntimacyDone" = 1, "pairInShowcase" = 1, "pairShowcaseComment" = ?, "pairShowcasePhotoUrl" = ?, "updatedAt" = datetime('now') WHERE "sessionId" = ?`,
         comment || null,
@@ -2095,6 +2202,187 @@ router.get('/analytics/summary', authMiddleware, async (req, res) => {
   }
 });
 
+/** 卡券背包：双人关系内可收集/持有的卡券（如「这次听我的」） */
+router.get('/pair/card-wallet', authMiddleware, async (req, res) => {
+  try {
+    const pair = await ensureUserPair(req.user.id);
+    if (!pair) {
+      return res.json({
+        paired: false,
+        pairId: null,
+        partnerUsername: '',
+        partnerRemark: '',
+        listenToMeCardCount: 0,
+        items: [
+          {
+            id: 'listen_to_me',
+            kind: 'listen_to_me',
+            title: '这次听我的',
+            description:
+              '有亲密关系的双方每共同完成 10 道菜（每次双人流程首次进入展示环节计 1 道），背包内增加 2 张（双方各 1 张）。选菜或需单方主导决策时使用，每次消耗 1 张。',
+            quantity: 0
+          }
+        ]
+      });
+    }
+
+    const uid = Number(req.user.id);
+    const isA = uid === Number(pair.userAId);
+    const partnerId = isA ? pair.userBId : pair.userAId;
+    const partner = await prisma.user.findUnique({
+      where: { id: partnerId },
+      select: { username: true }
+    });
+    /** 对方希望展示给「我」的称呼（与亲密空间动态页一致） */
+    const partnerRemark = isA
+      ? String(pair.displayNoteFromUserB || '')
+      : String(pair.displayNoteFromUserA || '');
+    const n = Math.max(0, Number(pair.listenToMeCardCount) || 0);
+
+    return res.json({
+      paired: true,
+      pairId: pair.pairId,
+      partnerUsername: partner?.username || '',
+      partnerRemark,
+      listenToMeCardCount: n,
+      items: [
+        {
+          id: 'listen_to_me',
+          kind: 'listen_to_me',
+          title: '这次听我的',
+          description:
+            '有亲密关系的双方每共同完成 10 道菜（每次双人流程首次进入展示环节计 1 道），背包内增加 2 张（双方各 1 张）。选菜或需单方主导决策时使用，每次消耗 1 张。',
+          quantity: n
+        }
+      ]
+    });
+  } catch (error) {
+    console.error('pair-card-wallet', error);
+    return res.status(500).json({ error: '加载卡券背包失败' });
+  }
+});
+
+/** 「不想自己做」双人：白名单菜名多选，双方确认后求交集 */
+router.get('/pair/takeout-match', authMiddleware, async (req, res) => {
+  try {
+    const pair = await ensureUserPair(req.user.id);
+    if (!pair) return res.status(404).json({ error: '请先绑定双人关系' });
+    const uid = Number(req.user.id);
+    const isA = uid === Number(pair.userAId);
+    const picksA = parseJsonStringArray(pair.takeoutMatchPicksA);
+    const picksB = parseJsonStringArray(pair.takeoutMatchPicksB);
+    let result = null;
+    if (pair.takeoutMatchResultJson) {
+      try {
+        result = JSON.parse(pair.takeoutMatchResultJson);
+      } catch {
+        result = null;
+      }
+    }
+    return res.json({
+      names: [...TAKEOUT_PAIR_DISH_NAMES],
+      isUserA: isA,
+      myPicks: isA ? picksA : picksB,
+      myConfirmed: isA ? Number(pair.takeoutMatchConfirmedA) === 1 : Number(pair.takeoutMatchConfirmedB) === 1,
+      partnerConfirmed: isA ? Number(pair.takeoutMatchConfirmedB) === 1 : Number(pair.takeoutMatchConfirmedA) === 1,
+      result
+    });
+  } catch (error) {
+    console.error('pair-takeout-match-get', error);
+    return res.status(500).json({ error: '加载失败' });
+  }
+});
+
+router.post('/pair/takeout-match/picks', authMiddleware, async (req, res) => {
+  try {
+    const pair = await ensureUserPair(req.user.id);
+    if (!pair) return res.status(404).json({ error: '请先绑定双人关系' });
+    if (pair.takeoutMatchResultJson) {
+      return res.status(400).json({ error: '本轮已出结果，请先「清空本轮」后再选' });
+    }
+    const v = validateTakeoutPicksInput(req.body?.picks);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const names = v.names;
+    const uid = Number(req.user.id);
+    const isA = uid === Number(pair.userAId);
+
+    await prisma.$transaction(async (tx) => {
+      const data = isA
+        ? {
+            takeoutMatchPicksA: JSON.stringify(names),
+            takeoutMatchConfirmedA: 1
+          }
+        : {
+            takeoutMatchPicksB: JSON.stringify(names),
+            takeoutMatchConfirmedB: 1
+          };
+      await tx.pairRelation.update({ where: { pairId: pair.pairId }, data });
+      const next = await tx.pairRelation.findUnique({ where: { pairId: pair.pairId } });
+      const ca = Number(next.takeoutMatchConfirmedA) === 1;
+      const cb = Number(next.takeoutMatchConfirmedB) === 1;
+      if (ca && cb) {
+        const pa = parseJsonStringArray(next.takeoutMatchPicksA);
+        const pb = parseJsonStringArray(next.takeoutMatchPicksB);
+        const matched = pa.filter((x) => pb.includes(x));
+        const payload = {
+          done: true,
+          ok: matched.length > 0,
+          matched,
+          picksA: pa,
+          picksB: pb
+        };
+        await tx.pairRelation.update({
+          where: { pairId: pair.pairId },
+          data: { takeoutMatchResultJson: JSON.stringify(payload) }
+        });
+      }
+    });
+
+    const fresh = await prisma.pairRelation.findUnique({ where: { pairId: pair.pairId } });
+    let result = null;
+    if (fresh.takeoutMatchResultJson) {
+      try {
+        result = JSON.parse(fresh.takeoutMatchResultJson);
+      } catch {
+        result = null;
+      }
+    }
+    return res.json({
+      ok: true,
+      myPicks: names,
+      myConfirmed: true,
+      partnerConfirmed: isA ? Number(fresh.takeoutMatchConfirmedB) === 1 : Number(fresh.takeoutMatchConfirmedA) === 1,
+      result
+    });
+  } catch (error) {
+    console.error('pair-takeout-match-picks', error);
+    const isProd = process.env.NODE_ENV === 'production';
+    const msg = isProd ? '提交失败' : `提交失败：${String(error?.message || error).slice(0, 240)}`;
+    return res.status(500).json({ error: msg });
+  }
+});
+
+router.post('/pair/takeout-match/reset', authMiddleware, async (req, res) => {
+  try {
+    const pair = await ensureUserPair(req.user.id);
+    if (!pair) return res.status(404).json({ error: '请先绑定双人关系' });
+    await prisma.pairRelation.update({
+      where: { pairId: pair.pairId },
+      data: {
+        takeoutMatchPicksA: null,
+        takeoutMatchPicksB: null,
+        takeoutMatchConfirmedA: 0,
+        takeoutMatchConfirmedB: 0,
+        takeoutMatchResultJson: null
+      }
+    });
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('pair-takeout-match-reset', error);
+    return res.status(500).json({ error: '重置失败' });
+  }
+});
+
 router.get('/pair/space', authMiddleware, async (req, res) => {
   try {
     const pair = await ensureUserPair(req.user.id);
@@ -2111,37 +2399,7 @@ router.get('/pair/space', authMiddleware, async (req, res) => {
       take: 20
     });
 
-    const finishedSessions = await prisma.cookingSession.findMany({
-      where: { pairId: pair.pairId, status: 'finished' },
-      orderBy: { endedAt: 'desc' },
-      take: 80,
-      select: {
-        sessionId: true,
-        dishName: true,
-        endedAt: true,
-        updatedAt: true,
-        pairInShowcase: true,
-        pairShowcaseComment: true,
-        pairShowcasePhotoUrl: true
-      }
-    });
-    const showcaseMoments = finishedSessions
-      .filter((s) => {
-        const c = String(s.pairShowcaseComment || '').trim();
-        const p = String(s.pairShowcasePhotoUrl || '').trim();
-        return Number(s.pairInShowcase) === 1 || c.length > 0 || p.length > 0;
-      })
-      .map((s) => {
-        const c = String(s.pairShowcaseComment || '').trim();
-        const p = String(s.pairShowcasePhotoUrl || '').trim();
-        return {
-          sessionId: s.sessionId,
-          dishName: s.dishName || '未命名菜品',
-          at: s.endedAt || s.updatedAt,
-          comment: c || null,
-          photoUrl: p || null
-        };
-      });
+    const showcaseMoments = await buildShowcaseMomentsForPair(pair.pairId);
 
     const uid = Number(req.user.id);
     const isA = uid === Number(pair.userAId);
@@ -2169,6 +2427,62 @@ router.get('/pair/space', authMiddleware, async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ error: '获取关系空间失败' });
+  }
+});
+
+/** 某张关系卡片的「朋友圈式」展示动态（展示环节图文） */
+router.get('/pair/intimacy/feed', authMiddleware, async (req, res) => {
+  try {
+    let slotId = String(req.query.slot || '').trim();
+    try {
+      slotId = decodeURIComponent(slotId);
+    } catch (_) {
+      /* ignore */
+    }
+    const parsed = parseRelationSlotId(slotId);
+    if (!parsed) {
+      return res.status(400).json({ error: '无效的关系卡片' });
+    }
+    const layout = RELATION_CARD_LAYOUT.find((g) => g.relationType === parsed.relationType);
+    if (!layout || parsed.slotIndex < 1 || parsed.slotIndex > layout.slots) {
+      return res.status(400).json({ error: '无效的关系槽位' });
+    }
+
+    const pair = await ensureUserPair(req.user.id);
+    if (!pair) {
+      return res.json({
+        slotId,
+        bound: false,
+        partnerUsername: '',
+        partnerRemark: '',
+        showcaseMoments: []
+      });
+    }
+
+    const showcaseMoments = await buildShowcaseMomentsForPair(pair.pairId);
+    const uid = Number(req.user.id);
+    const isA = uid === Number(pair.userAId);
+    const partnerId = isA ? pair.userBId : pair.userAId;
+    const partner = await prisma.user.findUnique({
+      where: { id: partnerId },
+      select: { username: true }
+    });
+    const myNote = isA
+      ? String(pair.displayNoteFromUserA || '')
+      : String(pair.displayNoteFromUserB || '');
+
+    return res.json({
+      slotId,
+      bound: true,
+      partnerUsername: partner?.username || '',
+      partnerRemark: myNote,
+      relationType: pair.relationType,
+      customRelationType: pair.customRelationType || '',
+      showcaseMoments
+    });
+  } catch (error) {
+    console.error('pair-intimacy-feed', error);
+    return res.status(500).json({ error: '加载失败' });
   }
 });
 

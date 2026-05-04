@@ -188,6 +188,7 @@ import { useUserStore } from '../stores/user'
 import { useDataLoader } from '../composables/useDataLoader'
 import { playSoftDing } from '../utils/sfx'
 import RecipeCard from '../components/RecipeCard.vue'
+import { TAKEOUT_PAIR_DISH_NAMES } from '../constants/takeoutPairDishNames'
 
 const recipesStore = useRecipesStore()
 const authStore = useAuthStore()
@@ -206,14 +207,8 @@ const takeoutAnimatingNames = ref(['', '', '', '', ''])
 const takeoutActiveIndex = ref(0)
 const isTakeoutMode = ref(false)
 
-const takeoutOptions = [
-  '汉堡', '披萨', '麻辣烫', '麻辣香锅', '麻辣拌', '火锅', '烧烤', '烤鱼', '牛排', '牛杂煲',
-  '肉蟹煲', '牛蛙煲', '鸡翅煲', '烤肉', '鸡公煲', '热辣卤', '冒烤鸭', '炸鸡', '米线', '日料',
-  '螺狮粉', '小龙虾', '自助', '湘菜', '韩餐', '铁锅炖', '铁板土豆豆腐', '西餐', '酸辣粉', '海底捞',
-  '烤肠', '铁板烧', '黄焖鸡', '冒菜', '鸡爪煲', '烤冷面', '手抓饼', '小笼包', '灌汤包', '煎饼果子',
-  '馄饨', '抄手', '煎饺子', '煮饺子', '胡辣汤', '云吞', '兰州拉面', '热干面', '炸酱面', '三鲜面',
-  '牛杂面（粉）', '牛肉面（粉）', '猪脚饭', '烧鸭饭', '煲仔饭', '烧鹅饭', '关东煮', '饭团'
-]
+/** 与 constants/takeoutPairDishNames 同步（不想自己做模式） */
+const takeoutOptions = TAKEOUT_PAIR_DISH_NAMES
 
 const personalizedRecipes = computed(() => recipesStore.personalizedRecipes)
 

@@ -113,6 +113,26 @@ export const pairModeService = {
   getPairSpace() {
     return axios.get(`${API_URL}/pair/space`, withAuth()).then((res) => res.data)
   },
+  getCardWallet() {
+    return axios.get(`${API_URL}/pair/card-wallet`, withAuth()).then((res) => res.data)
+  },
+  getTakeoutMatchState() {
+    return axios.get(`${API_URL}/pair/takeout-match`, withAuth()).then((res) => res.data)
+  },
+  postTakeoutMatchPicks(picks) {
+    return axios.post(`${API_URL}/pair/takeout-match/picks`, { picks }, withAuth()).then((res) => res.data)
+  },
+  resetTakeoutMatchRound() {
+    return axios.post(`${API_URL}/pair/takeout-match/reset`, {}, withAuth()).then((res) => res.data)
+  },
+  getIntimacyFeed(slotId) {
+    return axios
+      .get(`${API_URL}/pair/intimacy/feed`, {
+        params: { slot: slotId },
+        headers: getAuthHeader()
+      })
+      .then((res) => res.data)
+  },
   getPairCards() {
     return axios.get(`${API_URL}/pair/cards`, withAuth()).then((res) => res.data)
   },

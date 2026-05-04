@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { getJwtSecret } = require('../config/jwtSecret');
 
 module.exports = function(req, res, next) {
   const token = req.header('Authorization')?.replace('Bearer ', '');
@@ -8,7 +9,7 @@ module.exports = function(req, res, next) {
   }
   
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your-secret-key');
+    const decoded = jwt.verify(token, getJwtSecret());
     req.user = { ...decoded, id: Number(decoded.id) };
     next();
   } catch (error) {

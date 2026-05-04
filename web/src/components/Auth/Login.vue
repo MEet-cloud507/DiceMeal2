@@ -23,10 +23,11 @@
 
 <script setup>
 import { ref, reactive } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '../../stores/auth';
 
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 const error = ref('');
 const loading = ref(false);
@@ -80,7 +81,12 @@ const handleLogin = async () => {
   loading.value = true;
   try {
     await authStore.login(form);
-    router.push('/');
+    const redir = typeof route.query.redirect === 'string' ? route.query.redirect.trim() : '';
+    if (redir.startsWith('/') && !redir.startsWith('//')) {
+      router.push(redir);
+    } else {
+      router.push('/');
+    }
   } catch (err) {
     error.value = err.response?.data?.error || '登录失败';
   } finally {
